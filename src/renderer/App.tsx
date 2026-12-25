@@ -17,8 +17,33 @@ import { isElectronRuntime } from './services/dbClient';
 import { copyToClipboard } from './services/exportUtils';
 import type { ConfirmDialogState, ContextMenuItem, TableInfo } from '@shared/types';
 
+const CUSTOM_BG_STORAGE_KEY = 'pgstudio:customBackground';
+
 export const App: React.FC = () => {
   const [showHome, setShowHome] = useState(true);
+  const [customBackground, setCustomBackground] = useState<string | null>(() => {
+    try {
+      return typeof window !== 'undefined' ? window.localStorage.getItem(CUSTOM_BG_STORAGE_KEY) : null;
+    } catch {
+      return null;
+    }
+  });
+  const handleUploadBackground = (dataUrl: string) => {
+    setCustomBackground(dataUrl);
+    try {
+      window.localStorage.setItem(CUSTOM_BG_STORAGE_KEY, dataUrl);
+    } catch {
+      // Ignore storage quota errors; background still works for the session
+    }
+  };
+  const handleClearBackground = () => {
+    setCustomBackground(null);
+    try {
+      window.localStorage.removeItem(CUSTOM_BG_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  };
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 820 : true,
   );
@@ -163,10 +188,34 @@ export const App: React.FC = () => {
               onRefreshExplorer={() => void studio.refreshExplorer()}
               onShowContextMenu={showContextMenu}
               onRequestDropTable={confirmDropTable}
+              hasCustomBackground={Boolean(customBackground)}
+              onUploadBackground={(url) => {
+                handleUploadBackground(url);
+                notify('success', 'Background updated');
+              }}
+              onClearBackground={() => {
+                handleClearBackground();
+                notify('info', 'Background removed');
+              }}
             />
           )}
 
           <main className="relative flex flex-1 flex-col min-w-0 min-h-0 rounded-[12px] border border-white/[0.08] bg-[#0f1012] shadow-[0_12px_40px_rgba(0,0,0,0.45)] overflow-hidden">
+            {customBackground && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-0"
+                style={{
+                  backgroundImage: `url(${customBackground})`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  filter: 'blur(24px)',
+                  transform: 'scale(1.08)',
+                  opacity: 0.25,
+                }}
+              />
+            )}
+            <div className="relative z-10 flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
             <WorkspaceHeader
               tabs={studio.tabs}
               activeTab={activeTab}
@@ -342,6 +391,7 @@ export const App: React.FC = () => {
                 }}
               />
             )}
+            </div>
           </main>
         </div>
       )}

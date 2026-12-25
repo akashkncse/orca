@@ -28,7 +28,7 @@ export const TableDataView: React.FC<TableDataViewProps> = ({
   const isView = table.kind !== 'table';
 
   return (
-    <div className="flex h-full flex-col min-h-0 bg-[#0f1012]">
+    <div className="flex h-full flex-col min-h-0 bg-transparent">
       {/* Calm Header strip */}
       <div className="flex h-[48px] shrink-0 items-center justify-between border-b border-white/[0.05] px-5">
         <div className="flex items-center gap-2.5 min-w-0">

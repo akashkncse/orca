@@ -8,6 +8,7 @@ import type {
   TableInfo,
 } from '../../shared/types';
 import { getPool } from './connectionManager';
+import { logInfo, logWarn } from './logger';
 
 export async function listDatabases(connectionId: string): Promise<DatabaseInfo[]> {
   const rootPool = getPool(connectionId);
@@ -30,10 +31,13 @@ export async function listDatabases(connectionId: string): Promise<DatabaseInfo[
   `);
 
   const results: DatabaseInfo[] = [];
+  logInfo('schemaService', `Found ${dbRes.rows.length} database(s)`, dbRes.rows.map((r) => r.datname));
   for (const row of dbRes.rows) {
     try {
       const dbPool = getPool(connectionId, row.datname);
       const schemas = await introspectSchemas(dbPool, row.datname);
+      const tableCount = schemas.reduce((sum, s) => sum + s.tables.length, 0);
+      logInfo('schemaService', `Introspected "${row.datname}": ${schemas.length} schema(s), ${tableCount} table(s)`);
       results.push({
         name: row.datname,
         connectionId,
@@ -43,8 +47,9 @@ export async function listDatabases(connectionId: string): Promise<DatabaseInfo[
         activeConnections: row.conns,
         schemas,
       });
-    } catch {
-      // Skip databases the user cannot connect to
+    } catch (err) {
+      // Skip databases the user cannot connect to, but log the reason for debugging
+      logWarn('schemaService', `Skipping database "${row.datname}" during introspection`, err);
     }
   }
   return results;
@@ -100,177 +105,183 @@ async function introspectSchemas(
     const schemaIndexes: Array<IndexDefinition & { table: string; schema: string }> = [];
 
     for (const t of tblRes.rows) {
-      const colRes = await pool.query<{
-        column_name: string;
-        data_type: string;
-        is_nullable: string;
-        column_default: string | null;
-        ordinal_position: number;
-      }>(
-        `
-        SELECT column_name,
-               format_type(a.atttypid, a.atttypmod) AS data_type,
-               CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable,
-               pg_get_expr(ad.adbin, ad.adrelid) AS column_default,
-               a.attnum AS ordinal_position
-        FROM pg_attribute a
-        JOIN pg_class c ON c.oid = a.attrelid
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
-        JOIN (SELECT a2.attname AS column_name, a2.attnum FROM pg_attribute a2
-              JOIN pg_class c2 ON c2.oid = a2.attrelid
-              JOIN pg_namespace n2 ON n2.oid = c2.relnamespace
-              WHERE n2.nspname = $1 AND c2.relname = $2 AND a2.attnum > 0 AND NOT a2.attisdropped) sub
-          ON sub.attnum = a.attnum
-        WHERE n.nspname = $1 AND c.relname = $2
-        ORDER BY a.attnum;
-        `,
-        [schemaName, t.table_name],
-      );
+      try {
+        const colRes = await pool.query<{
+          column_name: string;
+          data_type: string;
+          is_nullable: string;
+          column_default: string | null;
+          ordinal_position: number;
+        }>(
+          `
+          SELECT a.attname AS column_name,
+                 format_type(a.atttypid, a.atttypmod) AS data_type,
+                 CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable,
+                 pg_get_expr(ad.adbin, ad.adrelid) AS column_default,
+                 a.attnum AS ordinal_position
+          FROM pg_attribute a
+          JOIN pg_class c ON c.oid = a.attrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+          LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+          WHERE n.nspname = $1
+            AND c.relname = $2
+            AND a.attnum > 0
+            AND NOT a.attisdropped
+          ORDER BY a.attnum;
+          `,
+          [schemaName, t.table_name],
+        );
 
-      const conRes = await pool.query<{
-        conname: string;
-        contype: string;
-        definition: string;
-        cols: string[];
-        ref_schema: string | null;
-        ref_table: string | null;
-        ref_cols: string[] | null;
-      }>(
-        `
-        SELECT con.conname,
-               con.contype,
-               pg_get_constraintdef(con.oid) AS definition,
-               ARRAY(
-                 SELECT att.attname FROM unnest(con.conkey) AS k(num)
-                 JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = k.num
-               ) AS cols,
-               rn.nspname AS ref_schema,
-               rc.relname AS ref_table,
-               CASE WHEN con.confrelid <> 0 THEN ARRAY(
-                 SELECT att.attname FROM unnest(con.confkey) AS fk(num)
-                 JOIN pg_attribute att ON att.attrelid = con.confrelid AND att.attnum = fk.num
-               ) ELSE NULL END AS ref_cols
-        FROM pg_constraint con
-        JOIN pg_class c ON c.oid = con.conrelid
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        LEFT JOIN pg_class rc ON rc.oid = con.confrelid
-        LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
-        WHERE n.nspname = $1 AND c.relname = $2;
-        `,
-        [schemaName, t.table_name],
-      );
+        const conRes = await pool.query<{
+          conname: string;
+          contype: string;
+          definition: string;
+          cols: string[] | null;
+          ref_schema: string | null;
+          ref_table: string | null;
+          ref_cols: string[] | null;
+        }>(
+          `
+          SELECT con.conname,
+                 con.contype,
+                 pg_get_constraintdef(con.oid) AS definition,
+                 CASE WHEN con.conkey IS NOT NULL THEN ARRAY(
+                   SELECT att.attname FROM unnest(con.conkey) AS k(num)
+                   JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = k.num
+                 ) ELSE ARRAY[]::text[] END AS cols,
+                 rn.nspname AS ref_schema,
+                 rc.relname AS ref_table,
+                 CASE WHEN con.confrelid <> 0 AND con.confkey IS NOT NULL THEN ARRAY(
+                   SELECT att.attname FROM unnest(con.confkey) AS fk(num)
+                   JOIN pg_attribute att ON att.attrelid = con.confrelid AND att.attnum = fk.num
+                 ) ELSE NULL END AS ref_cols
+          FROM pg_constraint con
+          JOIN pg_class c ON c.oid = con.conrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+          LEFT JOIN pg_class rc ON rc.oid = con.confrelid
+          LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+          WHERE n.nspname = $1 AND c.relname = $2;
+          `,
+          [schemaName, t.table_name],
+        );
 
-      const constraints: ConstraintDefinition[] = conRes.rows.map((cr) => ({
-        name: cr.conname,
-        type:
-          cr.contype === 'p'
-            ? 'PRIMARY KEY'
-            : cr.contype === 'f'
-              ? 'FOREIGN KEY'
-              : cr.contype === 'u'
-                ? 'UNIQUE'
-                : 'CHECK',
-        columns: cr.cols ?? [],
-        definition: cr.definition,
-        referencedTable: cr.ref_table ?? undefined,
-        referencedColumns: cr.ref_cols ?? undefined,
-      }));
+        const constraints: ConstraintDefinition[] = conRes.rows.map((cr) => ({
+          name: cr.conname,
+          type:
+            cr.contype === 'p'
+              ? 'PRIMARY KEY'
+              : cr.contype === 'f'
+                ? 'FOREIGN KEY'
+                : cr.contype === 'u'
+                  ? 'UNIQUE'
+                  : 'CHECK',
+          columns: cr.cols ?? [],
+          definition: cr.definition,
+          referencedTable: cr.ref_table ?? undefined,
+          referencedColumns: cr.ref_cols ?? undefined,
+        }));
 
-      const pkSet = new Set(constraints.filter((c) => c.type === 'PRIMARY KEY').flatMap((c) => c.columns));
-      const uqSet = new Set(constraints.filter((c) => c.type === 'UNIQUE').flatMap((c) => c.columns));
-      const fkMap = new Map<string, { schema: string; table: string; column: string }>();
-      conRes.rows
-        .filter((cr) => cr.contype === 'f' && cr.ref_table && cr.ref_schema)
-        .forEach((cr) => {
-          cr.cols.forEach((colName, i) => {
-            fkMap.set(colName, {
-              schema: cr.ref_schema!,
-              table: cr.ref_table!,
-              column: cr.ref_cols?.[i] ?? 'id',
+        const pkSet = new Set(constraints.filter((c) => c.type === 'PRIMARY KEY').flatMap((c) => c.columns));
+        const uqSet = new Set(constraints.filter((c) => c.type === 'UNIQUE').flatMap((c) => c.columns));
+        const fkMap = new Map<string, { schema: string; table: string; column: string }>();
+        conRes.rows
+          .filter((cr) => cr.contype === 'f' && cr.ref_table && cr.ref_schema)
+          .forEach((cr) => {
+            (cr.cols ?? []).forEach((colName, i) => {
+              fkMap.set(colName, {
+                schema: cr.ref_schema!,
+                table: cr.ref_table!,
+                column: cr.ref_cols?.[i] ?? 'id',
+              });
             });
           });
+
+        const columns: ColumnDefinition[] = colRes.rows.map((c) => ({
+          name: c.column_name,
+          dataType: c.data_type,
+          nullable: c.is_nullable === 'YES',
+          defaultValue: c.column_default,
+          isPrimaryKey: pkSet.has(c.column_name),
+          isUnique: uqSet.has(c.column_name),
+          isForeignKey: fkMap.has(c.column_name),
+          foreignKeyRef: fkMap.get(c.column_name),
+          ordinalPosition: c.ordinal_position,
+        }));
+
+        const idxRes = await pool.query<{
+          indexname: string;
+          indexdef: string;
+          size: string;
+          is_unique: boolean;
+          is_primary: boolean;
+          method: string;
+          scans: number;
+        }>(
+          `
+          SELECT ic.relname AS indexname,
+                 pg_get_indexdef(i.indexrelid) AS indexdef,
+                 pg_size_pretty(pg_relation_size(ic.oid)) AS size,
+                 i.indisunique AS is_unique,
+                 i.indisprimary AS is_primary,
+                 am.amname AS method,
+                 COALESCE(st.idx_scan, 0)::int AS scans
+          FROM pg_index i
+          JOIN pg_class tc ON tc.oid = i.indrelid
+          JOIN pg_namespace n ON n.oid = tc.relnamespace
+          JOIN pg_class ic ON ic.oid = i.indexrelid
+          JOIN pg_am am ON am.oid = ic.relam
+          LEFT JOIN pg_stat_user_indexes st ON st.indexrelid = ic.oid
+          WHERE n.nspname = $1 AND tc.relname = $2;
+          `,
+          [schemaName, t.table_name],
+        );
+
+        const indexes: IndexDefinition[] = idxRes.rows.map((ir) => {
+          const colsMatch = ir.indexdef.match(/\(([^)]+)\)/);
+          const method: IndexDefinition['method'] =
+            ir.method === 'hash' || ir.method === 'gin' || ir.method === 'gist' || ir.method === 'brin'
+              ? ir.method
+              : 'btree';
+          return {
+            name: ir.indexname,
+            columns: colsMatch ? colsMatch[1].split(',').map((s) => s.trim()) : [],
+            method,
+            isUnique: ir.is_unique,
+            isPrimary: ir.is_primary,
+            size: ir.size,
+            definition: ir.indexdef,
+            scans: ir.scans,
+          };
         });
 
-      const columns: ColumnDefinition[] = colRes.rows.map((c) => ({
-        name: c.column_name,
-        dataType: c.data_type,
-        nullable: c.is_nullable === 'YES',
-        defaultValue: c.column_default,
-        isPrimaryKey: pkSet.has(c.column_name),
-        isUnique: uqSet.has(c.column_name),
-        isForeignKey: fkMap.has(c.column_name),
-        foreignKeyRef: fkMap.get(c.column_name),
-        ordinalPosition: c.ordinal_position,
-      }));
+        indexes.forEach((idx) =>
+          schemaIndexes.push({ ...idx, table: t.table_name, schema: schemaName }),
+        );
 
-      const idxRes = await pool.query<{
-        indexname: string;
-        indexdef: string;
-        size: string;
-        is_unique: boolean;
-        is_primary: boolean;
-        method: string;
-        scans: number;
-      }>(
-        `
-        SELECT ic.relname AS indexname,
-               pg_get_indexdef(i.indexrelid) AS indexdef,
-               pg_size_pretty(pg_relation_size(ic.oid)) AS size,
-               i.indisunique AS is_unique,
-               i.indisprimary AS is_primary,
-               am.amname AS method,
-               COALESCE(st.idx_scan, 0)::int AS scans
-        FROM pg_index i
-        JOIN pg_class tc ON tc.oid = i.indrelid
-        JOIN pg_namespace n ON n.oid = tc.relnamespace
-        JOIN pg_class ic ON ic.oid = i.indexrelid
-        JOIN pg_am am ON am.oid = ic.relam
-        LEFT JOIN pg_stat_user_indexes st ON st.indexrelid = ic.oid
-        WHERE n.nspname = $1 AND tc.relname = $2;
-        `,
-        [schemaName, t.table_name],
-      );
-
-      const indexes: IndexDefinition[] = idxRes.rows.map((ir) => {
-        const colsMatch = ir.indexdef.match(/\(([^)]+)\)/);
-        const method: IndexDefinition['method'] =
-          ir.method === 'hash' || ir.method === 'gin' || ir.method === 'gist' || ir.method === 'brin'
-            ? ir.method
-            : 'btree';
-        return {
-          name: ir.indexname,
-          columns: colsMatch ? colsMatch[1].split(',').map((s) => s.trim()) : [],
-          method,
-          isUnique: ir.is_unique,
-          isPrimary: ir.is_primary,
-          size: ir.size,
-          definition: ir.indexdef,
-          scans: ir.scans,
+        const info: TableInfo = {
+          name: t.table_name,
+          schema: schemaName,
+          database,
+          kind: t.table_type as TableInfo['kind'],
+          rowCount: t.row_est,
+          size: t.tbl_size,
+          indexSize: t.idx_size,
+          comment: t.comment ?? undefined,
+          columns,
+          constraints,
+          indexes,
+          rows: [],
         };
-      });
 
-      indexes.forEach((idx) =>
-        schemaIndexes.push({ ...idx, table: t.table_name, schema: schemaName }),
-      );
-
-      const info: TableInfo = {
-        name: t.table_name,
-        schema: schemaName,
-        database,
-        kind: t.table_type as TableInfo['kind'],
-        rowCount: t.row_est,
-        size: t.tbl_size,
-        indexSize: t.idx_size,
-        comment: t.comment ?? undefined,
-        columns,
-        constraints,
-        indexes,
-        rows: [],
-      };
-
-      if (info.kind === 'table') tables.push(info);
-      else views.push(info);
+        if (info.kind === 'table') tables.push(info);
+        else views.push(info);
+      } catch (err) {
+        logWarn(
+          'schemaService',
+          `Failed to introspect relation "${database}.${schemaName}.${t.table_name}"`,
+          err,
+        );
+      }
     }
 
     let functions: FunctionInfo[] = [];
@@ -308,7 +319,8 @@ async function introspectSchemas(
         volatility: 'VOLATILE',
         definition: f.definition,
       }));
-    } catch {
+    } catch (err) {
+      logWarn('schemaService', `Failed to introspect functions in "${database}.${schemaName}"`, err);
       functions = [];
     }
 

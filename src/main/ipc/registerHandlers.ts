@@ -12,6 +12,7 @@ import {
   testConnection,
 } from '../services/connectionManager';
 import { listDatabases } from '../services/schemaService';
+import { logError } from '../services/logger';
 import {
   cancelQuery,
   clearHistory,
@@ -29,33 +30,47 @@ import {
   updateTableCell,
 } from '../services/tableService';
 
+function handleIpc<TArgs extends unknown[], TResult>(
+  channel: string,
+  handler: (evt: Electron.IpcMainInvokeEvent, ...args: TArgs) => TResult | Promise<TResult>,
+): void {
+  ipcMain.handle(channel, async (evt, ...args: unknown[]) => {
+    try {
+      return await handler(evt, ...(args as TArgs));
+    } catch (err) {
+      logError(`ipc:${channel}`, 'IPC handler failed', err);
+      throw err;
+    }
+  });
+}
+
 export function registerIpcHandlers(): void {
   // Connection lifecycle
-  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_LIST, () => listStoredConnections());
-  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_SAVE, (_evt, config: ConnectionConfig) =>
+  handleIpc(IPC_CHANNELS.CONNECTIONS_LIST, () => listStoredConnections());
+  handleIpc(IPC_CHANNELS.CONNECTIONS_SAVE, (_evt, config: ConnectionConfig) =>
     saveStoredConnection(config),
   );
-  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_DELETE, async (_evt, id: string) => {
+  handleIpc(IPC_CHANNELS.CONNECTIONS_DELETE, async (_evt, id: string) => {
     await disconnectConnection(id);
     deleteStoredConnection(id);
   });
-  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_TEST, (_evt, config: ConnectionConfig) =>
+  handleIpc(IPC_CHANNELS.CONNECTIONS_TEST, (_evt, config: ConnectionConfig) =>
     testConnection(config),
   );
-  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_CONNECT, (_evt, id: string) =>
+  handleIpc(IPC_CHANNELS.CONNECTIONS_CONNECT, (_evt, id: string) =>
     connectConnection(id),
   );
-  ipcMain.handle(IPC_CHANNELS.CONNECTIONS_DISCONNECT, (_evt, id: string) =>
+  handleIpc(IPC_CHANNELS.CONNECTIONS_DISCONNECT, (_evt, id: string) =>
     disconnectConnection(id),
   );
 
   // Schema introspection
-  ipcMain.handle(IPC_CHANNELS.SCHEMA_LIST_DATABASES, (_evt, connectionId: string) =>
+  handleIpc(IPC_CHANNELS.SCHEMA_LIST_DATABASES, (_evt, connectionId: string) =>
     listDatabases(connectionId),
   );
 
   // Query execution & EXPLAIN analyzer
-  ipcMain.handle(
+  handleIpc(
     IPC_CHANNELS.QUERY_EXECUTE,
     (
       _evt,
@@ -68,7 +83,7 @@ export function registerIpcHandlers(): void {
       },
     ) => executeQuery(payload),
   );
-  ipcMain.handle(
+  handleIpc(
     IPC_CHANNELS.QUERY_EXPLAIN,
     (
       _evt,
@@ -81,10 +96,10 @@ export function registerIpcHandlers(): void {
       },
     ) => explainQuery(payload),
   );
-  ipcMain.handle(IPC_CHANNELS.QUERY_CANCEL, (_evt, queryId: string) => cancelQuery(queryId));
+  handleIpc(IPC_CHANNELS.QUERY_CANCEL, (_evt, queryId: string) => cancelQuery(queryId));
 
   // Parameterized table CRUD & DDL
-  ipcMain.handle(
+  handleIpc(
     IPC_CHANNELS.TABLE_FETCH_ROWS,
     (
       _evt,
@@ -98,7 +113,7 @@ export function registerIpcHandlers(): void {
       },
     ) => fetchTableRows(payload),
   );
-  ipcMain.handle(
+  handleIpc(
     IPC_CHANNELS.TABLE_INSERT_ROW,
     (
       _evt,
@@ -111,7 +126,7 @@ export function registerIpcHandlers(): void {
       },
     ) => insertTableRow(payload),
   );
-  ipcMain.handle(
+  handleIpc(
     IPC_CHANNELS.TABLE_UPDATE_CELL,
     (
       _evt,
@@ -126,7 +141,7 @@ export function registerIpcHandlers(): void {
       },
     ) => updateTableCell(payload),
   );
-  ipcMain.handle(
+  handleIpc(
     IPC_CHANNELS.TABLE_DELETE_ROWS,
     (
       _evt,
@@ -139,14 +154,14 @@ export function registerIpcHandlers(): void {
       },
     ) => deleteTableRows(payload),
   );
-  ipcMain.handle(
+  handleIpc(
     IPC_CHANNELS.TABLE_CREATE,
     (
       _evt,
       payload: { connectionId: string; database: string; schema: string; table: TableInfo },
     ) => createTable(payload),
   );
-  ipcMain.handle(
+  handleIpc(
     IPC_CHANNELS.TABLE_DROP,
     (
       _evt,
@@ -159,7 +174,7 @@ export function registerIpcHandlers(): void {
       },
     ) => dropTable(payload),
   );
-  ipcMain.handle(
+  handleIpc(
     IPC_CHANNELS.TABLE_APPLY_DDL,
     (
       _evt,
@@ -173,6 +188,6 @@ export function registerIpcHandlers(): void {
   );
 
   // Query history
-  ipcMain.handle(IPC_CHANNELS.HISTORY_LIST, () => listHistory());
-  ipcMain.handle(IPC_CHANNELS.HISTORY_CLEAR, () => clearHistory());
+  handleIpc(IPC_CHANNELS.HISTORY_LIST, () => listHistory());
+  handleIpc(IPC_CHANNELS.HISTORY_CLEAR, () => clearHistory());
 }

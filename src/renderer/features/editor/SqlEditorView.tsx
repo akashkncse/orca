@@ -243,7 +243,7 @@ export const SqlEditorView: React.FC<SqlEditorViewProps> = ({
   };
 
   return (
-    <div ref={containerRef} className="flex h-full flex-col min-h-0 bg-[#0f1012]">
+    <div ref={containerRef} className="flex h-full flex-col min-h-0 bg-transparent">
       {/* Calm Editor Toolbar */}
       <div className="flex h-[46px] shrink-0 items-center justify-between border-b border-white/[0.05] px-4">
         <div className="flex items-center gap-2">
@@ -378,7 +378,7 @@ export const SqlEditorView: React.FC<SqlEditorViewProps> = ({
       {/* Bottom Pane: Results / Performance Analyzer */}
       <div className="flex-1 min-h-[150px] flex flex-col overflow-hidden">
         {/* Bottom Pane Switcher */}
-        <div className="flex h-[36px] shrink-0 items-center justify-between border-b border-white/[0.05] bg-[#0f1012] px-4">
+        <div className="flex h-[36px] shrink-0 items-center justify-between border-b border-white/[0.05] bg-[#0f1012]/50 backdrop-blur-sm px-4">
           <div className="flex h-full items-center gap-4">
             <button
               onClick={() => onChangeBottomPaneTab('results')}

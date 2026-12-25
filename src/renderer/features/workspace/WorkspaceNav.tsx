@@ -17,6 +17,8 @@ import {
   FunctionSquare,
   ListTree,
   RefreshCw,
+  ImagePlus,
+  X,
 } from 'lucide-react';
 import type {
   ConnectionConfig,
@@ -47,6 +49,9 @@ interface WorkspaceNavProps {
   onRefreshExplorer: () => void;
   onShowContextMenu: (x: number, y: number, items: ContextMenuItem[]) => void;
   onRequestDropTable: (table: TableInfo) => void;
+  hasCustomBackground?: boolean;
+  onUploadBackground?: (dataUrl: string) => void;
+  onClearBackground?: () => void;
 }
 
 export const WorkspaceNav: React.FC<WorkspaceNavProps> = ({
@@ -71,7 +76,11 @@ export const WorkspaceNav: React.FC<WorkspaceNavProps> = ({
   onRefreshExplorer,
   onShowContextMenu,
   onRequestDropTable,
+  hasCustomBackground,
+  onUploadBackground,
+  onClearBackground,
 }) => {
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [connMenuOpen, setConnMenuOpen] = useState(false);
   const [showMoreObjects, setShowMoreObjects] = useState(false);
   const [selectedSchemaName, setSelectedSchemaName] = useState<string>(activeSchema);
@@ -362,6 +371,47 @@ export const WorkspaceNav: React.FC<WorkspaceNavProps> = ({
 
       {/* Quiet bottom links */}
       <div className="mt-2 pt-2 border-t border-white/[0.05] space-y-0.5">
+        {onUploadBackground && (
+          <div className="flex items-center gap-0.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                  if (typeof reader.result === 'string') {
+                    onUploadBackground(reader.result);
+                  }
+                };
+                reader.readAsDataURL(file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="flex flex-1 items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-[12.5px] text-[#7c818c] hover:bg-white/[0.04] hover:text-[#f1f2f4] transition-colors cursor-pointer"
+              title="Upload custom tab background image"
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              <span className="truncate">
+                {hasCustomBackground ? 'Change background' : 'Background'}
+              </span>
+            </button>
+            {hasCustomBackground && onClearBackground && (
+              <button
+                onClick={onClearBackground}
+                title="Remove custom background"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[#6c717b] hover:bg-white/[0.06] hover:text-[#f1f2f4] transition-colors cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        )}
         <button
           onClick={onOpenHelp}
           className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-1.5 text-[12.5px] text-[#7c818c] hover:bg-white/[0.04] hover:text-[#f1f2f4] transition-colors cursor-pointer"

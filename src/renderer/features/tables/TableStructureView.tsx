@@ -180,9 +180,9 @@ export const TableStructureView: React.FC<TableStructureViewProps> = ({
   };
 
   return (
-    <div className="flex h-full flex-col bg-[#0f1014] min-h-0">
+    <div className="flex h-full flex-col bg-transparent min-h-0">
       {/* Header */}
-      <div className="flex h-[40px] shrink-0 items-center justify-between border-b border-[#1d2028] bg-[#101116] px-4">
+      <div className="flex h-[40px] shrink-0 items-center justify-between border-b border-[#1d2028] bg-[#101116]/60 backdrop-blur-sm px-4">
         <div className="flex items-center gap-2">
           <Columns3 className="h-4 w-4 text-[#fbbf24]" />
           <span className="font-mono text-[12.5px] font-semibold text-[#e6e8ed]">
@@ -206,7 +206,7 @@ export const TableStructureView: React.FC<TableStructureViewProps> = ({
       </div>
 
       {/* Sub-navigation tabs */}
-      <div className="flex items-center gap-1 border-b border-[#1d2028] bg-[#111318] px-3 shrink-0">
+      <div className="flex items-center gap-1 border-b border-[#1d2028] bg-[#111318]/60 px-3 shrink-0">
         {(
           [
             { id: 'columns', label: 'Columns', count: columns.length, icon: Columns3 },

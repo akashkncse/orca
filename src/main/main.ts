@@ -2,6 +2,7 @@ import { app, BrowserWindow } from 'electron';
 import path from 'node:path';
 import { closeAllPools } from './services/connectionManager';
 import { registerIpcHandlers } from './ipc/registerHandlers';
+import { getLogFilePath, logError, logInfo } from './services/logger';
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -25,6 +26,17 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => mainWindow?.show());
 
+  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      const levelName = level >= 3 ? 'error' : 'warning';
+      logError('renderer', `${levelName}: ${message} (${sourceId}:${line})`);
+    }
+  });
+
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    logError('renderer', 'Render process gone', details);
+  });
+
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   if (devServerUrl) {
     void mainWindow.loadURL(devServerUrl);
@@ -37,7 +49,16 @@ function createWindow(): void {
   });
 }
 
+process.on('uncaughtException', (err) => {
+  logError('main', 'Uncaught exception', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  logError('main', 'Unhandled rejection', reason);
+});
+
 app.whenReady().then(() => {
+  logInfo('main', `PostgreSQL Studio started. Log file: ${getLogFilePath()}`);
   registerIpcHandlers();
   createWindow();
 

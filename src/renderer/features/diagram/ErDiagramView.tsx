@@ -195,7 +195,7 @@ export const ErDiagramView: React.FC<ErDiagramViewProps> = ({
   return (
     <div className="flex h-full flex-col min-h-0">
       {/* Toolbar */}
-      <div className="flex h-[38px] shrink-0 items-center justify-between border-b border-[#1d2028] bg-[#101116] px-3.5">
+      <div className="flex h-[38px] shrink-0 items-center justify-between border-b border-[#1d2028] bg-[#101116]/60 backdrop-blur-sm px-3.5">
         <div className="flex items-center gap-2.5">
           <span className="text-[12px] font-semibold text-[#e6e8ed]">ER Diagram</span>
           <select

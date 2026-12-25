@@ -50,9 +50,9 @@ export const QueryHistoryView: React.FC<QueryHistoryViewProps> = ({
   }, [history, search, statusFilter]);
 
   return (
-    <div className="flex h-full flex-col bg-[#0f1014] min-h-0">
+    <div className="flex h-full flex-col bg-transparent min-h-0">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1d2028] bg-[#101116] px-4 py-2 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1d2028] bg-[#101116]/60 backdrop-blur-sm px-4 py-2 shrink-0">
         <div className="flex items-center gap-2.5">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#626a7c]" />

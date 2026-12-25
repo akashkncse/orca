@@ -1,6 +1,7 @@
 import { Pool, type PoolConfig } from 'pg';
 import type { ConnectionConfig, ConnectionTestResult, SslMode } from '../../shared/types';
 import { getStoredConnectionConfig, resolvePassword } from './credentialStore';
+import { logInfo, logWarn } from './logger';
 
 const pools = new Map<string, Pool>();
 const connectionStates = new Map<string, { status: ConnectionConfig['status']; version?: string; error?: string }>();
@@ -64,8 +65,11 @@ export function getPool(connectionId: string, database?: string): Pool {
     application_name: 'PostgreSQL Studio',
   });
 
-  pool.on('error', () => {
-    // Do not log sensitive details or crash main process on idle client disconnects
+  pool.on('error', (err) => {
+    logWarn('connectionManager', `Idle pool error on ${dbName}`, {
+      code: (err as { code?: string })?.code,
+      message: err.message,
+    });
   });
 
   pools.set(key, pool);
@@ -120,6 +124,7 @@ export async function connectConnection(id: string): Promise<ConnectionConfig> {
     const shortVersion =
       res.rows[0]?.version?.match(/PostgreSQL\s+[\d.]+/i)?.[0] ?? 'PostgreSQL';
     connectionStates.set(id, { status: 'connected', version: shortVersion });
+    logInfo('connectionManager', `Connected to ${cfg.host}:${cfg.port}/${cfg.database} (${shortVersion})`);
     return {
       ...cfg,
       status: 'connected',
